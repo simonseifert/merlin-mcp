@@ -1,5 +1,5 @@
 /**
- * Built-in notifier for moodle_send_message approvals.
+ * Built-in notifier for moodle_send_message and moodle_submit_assignment approvals.
  *
  * When a NEW pending send is created, the owner gets the recipient and the full
  * text, plus Send / Reject links, through every configured channel:
@@ -24,6 +24,8 @@ export const NOTIFY_TIMEOUT_MS = 5000;
 
 export interface ApprovalNotice {
 	id: string;
+	/** "message" when absent. For a submission `to` is the assignment and `text` the summary. */
+	kind?: 'message' | 'submission';
 	year: string;
 	to: string;
 	text: string;
@@ -35,6 +37,7 @@ export interface ApprovalNotice {
 
 export interface OutcomeNotice {
 	id: string;
+	kind?: 'message' | 'submission';
 	year: string;
 	to: string;
 	result: 'sent' | 'failed' | 'unclear';
@@ -91,16 +94,18 @@ function webhook(env: NotifyEnv, json: unknown, discord: unknown): Promise<void>
 
 /** A new send is waiting for approval. Never throws. */
 export async function notifyPending(env: NotifyEnv, n: ApprovalNotice): Promise<void> {
-	const title = `Merlin: approve message to ${n.to}?`;
-	const message = `To: ${n.to} (Merlin ${n.year})\nExpires: ${n.expires_local}\n\n${n.text}`;
+	const sub = n.kind === 'submission';
+	const title = sub ? `Merlin: approve submission to ${n.to}?` : `Merlin: approve message to ${n.to}?`;
+	const message = sub ? `Expires: ${n.expires_local}\n\n${n.text}` : `To: ${n.to} (Merlin ${n.year})\nExpires: ${n.expires_local}\n\n${n.text}`;
+	const go = sub ? 'Submit' : 'Send';
 	await Promise.all([
 		ntfy(env, {
 			title,
 			message,
 			priority: 4,
-			tags: ['speech_balloon'],
+			tags: [sub ? 'inbox_tray' : 'speech_balloon'],
 			actions: [
-				{ action: 'http', label: 'Send', url: n.approve_url, method: 'POST', clear: true },
+				{ action: 'http', label: go, url: n.approve_url, method: 'POST', clear: true },
 				{ action: 'http', label: 'Reject', url: n.reject_url, method: 'POST', clear: true },
 			],
 		}),
@@ -108,6 +113,7 @@ export async function notifyPending(env: NotifyEnv, n: ApprovalNotice): Promise<
 			env,
 			{
 				event: 'approval_requested',
+				kind: n.kind ?? 'message',
 				id: n.id,
 				year: n.year,
 				to: n.to,
@@ -117,10 +123,10 @@ export async function notifyPending(env: NotifyEnv, n: ApprovalNotice): Promise<
 				expires_at: n.expires_at,
 			},
 			{
-				content: `**${title}**\n[Review and send](${n.approve_url}) | [Review and reject](${n.reject_url})`,
+				content: `**${title}**\n[Review and ${go.toLowerCase()}](${n.approve_url}) | [Review and reject](${n.reject_url})`,
 				embeds: [
 					{
-						title: `To ${n.to} (Merlin ${n.year})`,
+						title: sub ? `${n.to} (Merlin ${n.year})` : `To ${n.to} (Merlin ${n.year})`,
 						description: n.text,
 						footer: { text: `Expires ${n.expires_local}. The links open a confirm page; nothing happens until you press the button.` },
 					},
@@ -133,10 +139,21 @@ export async function notifyPending(env: NotifyEnv, n: ApprovalNotice): Promise<
 
 /** What happened after the owner approved. Short on purpose: no message text, no links. Never throws. */
 export async function notifyOutcome(env: NotifyEnv, n: OutcomeNotice): Promise<void> {
-	const word = n.result === 'sent' ? 'Sent' : n.result === 'failed' ? 'FAILED, not sent' : 'UNCLEAR if sent, check Merlin before retrying';
-	const message = `${word}: message to ${n.to} (Merlin ${n.year})`;
+	const sub = n.kind === 'submission';
+	const word = sub
+		? n.result === 'sent'
+			? 'Submitted'
+			: n.result === 'failed'
+				? 'FAILED, not submitted'
+				: 'UNCLEAR if submitted, check the assignment in Merlin'
+		: n.result === 'sent'
+			? 'Sent'
+			: n.result === 'failed'
+				? 'FAILED, not sent'
+				: 'UNCLEAR if sent, check Merlin before retrying';
+	const message = sub ? `${word}: ${n.to} (Merlin ${n.year})` : `${word}: message to ${n.to} (Merlin ${n.year})`;
 	await Promise.all([
-		ntfy(env, { title: 'Merlin send result', message, priority: n.result === 'sent' ? 3 : 4, tags: [n.result === 'sent' ? 'white_check_mark' : 'warning'] }),
-		webhook(env, { event: 'send_outcome', id: n.id, year: n.year, to: n.to, result: n.result }, { content: message, allowed_mentions: { parse: [] } }),
+		ntfy(env, { title: sub ? 'Merlin submission result' : 'Merlin send result', message, priority: n.result === 'sent' ? 3 : 4, tags: [n.result === 'sent' ? 'white_check_mark' : 'warning'] }),
+		webhook(env, { event: 'send_outcome', kind: n.kind ?? 'message', id: n.id, year: n.year, to: n.to, result: n.result }, { content: message, allowed_mentions: { parse: [] } }),
 	]);
 }

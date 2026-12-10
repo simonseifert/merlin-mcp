@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/simonseifert/merlin-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/simonseifert/merlin-mcp/actions/workflows/ci.yml) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE) [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed.svg)](https://modelcontextprotocol.io)
 
-**TL;DR:** A read-only bridge from your own [Merlin](https://moodle.srce.hr) account (SRCE's Moodle for Croatian universities, Moodle 5.2) to AI agents over the [Model Context Protocol](https://modelcontextprotocol.io). It runs as a Cloudflare Worker or self-hosted on Node or Docker, from the same code. It serves MCP on `/mcp` and a few bearer-gated REST routes for automation. It never writes to Merlin, with one optional, gated exception: private messages, which go out only after you tap **Send** on your phone. Two reads leave the same traces a browser would: opening a forum thread marks it read, and asking `moodle_get_assignments` for feedback logs a "feedback viewed" event your teachers can see (off by default). There is also a web dashboard (points, calendar, exams, announcements), including a version classmates can sign into with their own account ([DASHBOARD.md](DASHBOARD.md)). One server holds one person's token; don't host other people's.
+**TL;DR:** A read-only bridge from your own [Merlin](https://moodle.srce.hr) account (SRCE's Moodle for Croatian universities, Moodle 5.2) to AI agents over the [Model Context Protocol](https://modelcontextprotocol.io). It runs as a Cloudflare Worker or self-hosted on Node or Docker, from the same code. It serves MCP on `/mcp` and a few bearer-gated REST routes for automation. It never writes to Merlin, with two optional, gated exceptions: private messages, which go out only after you tap **Send** on your phone, and (off unless you turn it on) assignment submissions, which are attached only after you tap **Submit**. Two reads leave the same traces a browser would: opening a forum thread marks it read, and asking `moodle_get_assignments` for feedback logs a "feedback viewed" event your teachers can see (off by default). There is also a web dashboard (points, calendar, exams, announcements), including a version classmates can sign into with their own account ([DASHBOARD.md](DASHBOARD.md)). One server holds one person's token; don't host other people's.
 
 > Unofficial. Not affiliated with or endorsed by SRCE or any university. Use it only with your own account, follow your institution's rules (AAI@EduHr included), and keep the call volume low. See [SECURITY.md](SECURITY.md) for the security model.
 
@@ -102,7 +102,7 @@ where the script prints `{"Authorization": "Bearer <MCP_BEARER>"}`.
 
 ## MCP tools
 
-There are 24 tools. All except `moodle_send_message` are read-only, and all take an optional `year` (see "Multiple years"). Output is compact JSON: HTML stripped, noise fields dropped, a Zagreb-local string (`*_local`) next to every timestamp. Results are capped at 200k characters by dropping whole trailing items, so the output is always valid JSON; a capped result says `truncated: true` and gives `omitted_items`.
+There are 26 tools. Two of them exist only when submissions are turned on. All except `moodle_send_message`, `moodle_prepare_submission` and `moodle_submit_assignment` are read-only, and all take an optional `year` (see "Multiple years"). Output is compact JSON: HTML stripped, noise fields dropped, a Zagreb-local string (`*_local`) next to every timestamp. Results are capped at 200k characters by dropping whole trailing items, so the output is always valid JSON; a capped result says `truncated: true` and gives `omitted_items`.
 
 | Tool | Moodle function(s) | What it's for |
 |---|---|---|
@@ -130,6 +130,8 @@ There are 24 tools. All except `moodle_send_message` are read-only, and all take
 | `moodle_get_quiz_attempt_review` | mod_quiz_get_attempt_review | per-question marks and feedback of a finished attempt |
 | `moodle_get_messages` | core_message_get_conversations / core_message_get_conversation_messages | private-message inbox, or one full thread |
 | `moodle_send_message` | core_message_send_instant_messages, only after phone approval | **write, gated, optional**: creates a pending DM and returns `pending_approval`; nothing is sent until you tap Send. Offered only when `RELAY_BEARER` is set |
+| `moodle_prepare_submission` | mod_assign_get_assignments, mod_assign_get_submission_status, core_files_get_unused_draft_itemid | **opt-in** (`MERLIN_ENABLE_SUBMIT=1`): checks an assignment and returns one single-use upload link per file; uploads go to your private draft area only |
+| `moodle_submit_assignment` | mod_assign_save_submission, mod_assign_submit_for_grading, only after phone approval | **write, gated, opt-in**: creates a pending submission and returns `pending_approval`; nothing is attached until you tap Submit |
 
 ## Sending a message (phone approval)
 
@@ -166,6 +168,25 @@ On Workers set these as `wrangler secret put` (they contain secrets: the topic a
 - **What the channel sees.** The notification carries the full message text and the approval links (the key is in the link). Whoever can read the topic or webhook can approve, so use a long random topic or a protected server, not a shared channel. Notification errors are logged without URLs, time out after 5 s, and never fail the request.
 - **Limits.** Recipients must be people you already have a Merlin conversation with. Plain text, at most 1800 characters. At most 10 sends per Zagreb day (a failed send gives its slot back) and 5 undecided requests at once. Each link works once, needs `POST` to act, and expires after 30 minutes.
 - **Why.** Merlin messages and forum posts are untrusted input. A prompt injection in one of them must not be able to make the agent send anything.
+
+## Submitting an assignment (phone approval, opt-in)
+
+Off unless you set `MERLIN_ENABLE_SUBMIT=1`, and only offered when a way to approve exists (a notifier or `RELAY_BEARER`, as for messages). It needs the HTTP server: stdio never offers it.
+
+```
+agent ─► moodle_prepare_submission ─► checks the assignment, reserves an empty draft area, returns one upload link per file (30 min)
+agent ─► PUT /api/upload/<stage>/<n>?k=<upload key> ─► the file goes to your private Moodle draft area (teachers can't see it)
+agent ─► moodle_submit_assignment ─► pending submission; the agent gets "pending_approval", never the approval key
+server ─► your notifier ─► course, assignment, due date, each file with size and sha256, the files it replaces, and whether it submits for grading
+your phone ─► POST /api/approve/<id>?k=<key> ─► mod_assign_save_submission (+ mod_assign_submit_for_grading when asked), then reads the status back
+```
+
+- **The upload key can't submit.** It only fills the draft slots of one stage: one upload per slot, the assignment's size limit (at most 20 MB per file), the assignment's file types and file count. A slot that failed stays used, and once the submission is requested no slot takes a file. Attaching always takes the approval, and right before attaching the server lists the draft area and refuses unless it holds exactly the files you approved (names and sizes).
+- **A submission replaces.** Moodle's file area is saved as a whole, so the notification lists the files currently in Merlin that the new ones replace. Include every file that should be there.
+- **Draft step.** When the assignment has one, `submit_for_grading` decides whether your tap also submits for grading. When it has none, saving already submits, and the notification says so. When the assignment requires a submission statement, the notification shows it and approving accepts it.
+- **Checks before anything is uploaded.** Files enabled, not past the cut-off, not locked or being graded (Merlin's own `canedit`), allowed types and count. The same lock check runs again when the submission is requested.
+- **Limits.** Shared with messages: 10 approved writes per Zagreb day and 5 undecided requests at once; each link works once and expires after 30 minutes.
+- **What it leaves behind.** Checking the current submission calls `mod_assign_get_submission_status`, which logs a "submission status viewed" event, the same as opening the assignment page.
 
 ## Multiple years
 
@@ -220,11 +241,12 @@ Environment variables (Worker secrets or vars on Cloudflare, `merlin.env` on Nod
 | `NOTIFY_NTFY_URL`, `NOTIFY_NTFY_TOKEN` | Built-in phone approval through ntfy (the URL is a secret). |
 | `NOTIFY_WEBHOOK_URL`, `NOTIFY_WEBHOOK_FORMAT` | Built-in phone approval through a webhook (`discord` or `json`). |
 | `MERLIN_ENABLE_SEND` | `0` leaves the send tool out entirely. |
+| `MERLIN_ENABLE_SUBMIT` | `1` offers assignment submissions (each one approved on your phone). Off by default. |
 | `DASHBOARD_KEY` | Opens the web dashboard's data route and nothing else. |
 | `DASHBOARD_OPEN` | Node only: `0` turns off the key-less dashboard on a loopback-only server. |
 | `MERLIN_EXAM_WORDS`, `MERLIN_SEMINAR_WORDS` | Your faculty's extra words for exams and seminars on the dashboard, comma separated. |
 | `MERLIN_PUBLIC_URL` | Node behind a reverse proxy: the public address for approval links. |
-| `MERLIN_DB` | Node: SQLite file for pending sends (default `./merlin.sqlite`). |
+| `MERLIN_DB` | Node: SQLite file for pending sends and submissions (default `./merlin.sqlite`). |
 | `HOST`, `PORT` | Node: listening address (default `127.0.0.1:8787`; the Docker image uses `0.0.0.0`). |
 
 ## Notes

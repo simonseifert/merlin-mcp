@@ -1,12 +1,13 @@
 /**
- * Out-of-band approval for moodle_send_message.
+ * Out-of-band approval for moodle_send_message and moodle_submit_assignment.
  *
  * The MCP tool never sends. It stores a *pending send* here and returns its
  * id. A relay (on the owner's own machine) polls GET /api/pending (its own
  * RELAY_BEARER, never the MCP bearer) and posts a notification to the owner's
  * phone with "Send" / "Reject" buttons. Those buttons POST to
  * /api/approve/<id>?k=<key> or /api/reject/<id>?k=<key>, and only then does
- * the worker send the stored text, exactly as stored. The per-item key is
+ * the worker send the stored text, exactly as stored (or, for a submission,
+ * attach exactly the stored draft files to exactly the stored assignment). The per-item key is
  * random, single-use, never returned to the model, and the item expires
  * after 30 minutes.
  *
@@ -28,8 +29,32 @@ export const MAX_OPEN_PENDING = 5;
 
 export type SendStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'rejected' | 'expired';
 
+/** What an approved submission does, fixed when it is requested (src/submit.ts builds it). */
+export interface SubmissionPlan {
+	assignment_id: number;
+	cmid?: number;
+	assignment_name: string;
+	course_name?: string;
+	/** Moodle draft area holding the uploaded files (the owner's private draft space, not visible to teachers). */
+	draft_itemid: number;
+	/** Context of that draft area (the owner's user context), for listing it at approval time. */
+	draft_contextid: number;
+	files: Array<{ name: string; size: number; sha256: string }>;
+	/** Also press "submit for grading" (only matters when the assignment has a draft step). */
+	finalize: boolean;
+	/** The assignment has a draft step (submissiondrafts=1); without one, saving already submits. */
+	has_drafts: boolean;
+	/** Approving also accepts the assignment's submission statement (shown in the text). */
+	accepts_statement: boolean;
+}
+
+export type PendingKind = 'message' | 'submission';
+
 export interface PendingSend {
 	id: string;
+	/** "message" when absent (items stored before 0.8.0). */
+	kind?: PendingKind;
+	submission?: SubmissionPlan;
 	key: string;
 	status: SendStatus;
 	year: string;
@@ -40,10 +65,23 @@ export interface PendingSend {
 	expires: number; // ms epoch
 	decided?: number;
 	msgid?: number;
+	/** Short outcome line for a submission (what Merlin shows now). */
+	detail?: string;
 	error?: string;
 	/** The send failed in a way where Moodle may still have delivered it (timeout, network). */
 	ambiguous?: boolean;
 }
+
+export interface CreateInput {
+	year: string;
+	to_user_id: number;
+	to_name?: string;
+	text: string;
+	kind?: PendingKind;
+	submission?: SubmissionPlan;
+}
+
+export type FinishResult = { msgid: number; detail?: string } | { error: string; ambiguous?: boolean };
 
 export type CreateResult = { ok: true; item: PendingSend; existing: boolean } | { ok: false; error: string };
 export type ClaimResult = { ok: true; item: PendingSend } | { ok: false; status: number; error: string };
@@ -74,13 +112,15 @@ export interface KvStorage {
 
 /** What the routes and tools call. A Durable Object stub and an Approvals instance both satisfy it. */
 export interface ApprovalsApi {
-	create(input: { year: string; to_user_id: number; to_name?: string; text: string }): Promise<CreateResult>;
+	create(input: CreateInput): Promise<CreateResult>;
 	list(): Promise<PendingSend[]>;
 	claim(id: string, key: string, action: 'approve' | 'reject'): Promise<ClaimResult>;
-	finish(id: string, result: { msgid: number } | { error: string; ambiguous?: boolean }): Promise<void>;
+	finish(id: string, result: FinishResult): Promise<void>;
 	/** Small shared notes with an expiry (not send-related): e.g. which Merlin activities fail on their own. */
 	getNote(key: string): Promise<unknown>;
 	putNote(key: string, value: unknown, ttlMs: number): Promise<void>;
+	/** Stores the note only if no live note has that key; true when this call stored it (put-if-absent, serialised). */
+	claimNote(key: string, value: unknown, ttlMs: number): Promise<boolean>;
 }
 
 export class Approvals implements ApprovalsApi {
@@ -100,6 +140,14 @@ export class Approvals implements ApprovalsApi {
 
 	async putNote(key: string, value: unknown, ttlMs: number): Promise<void> {
 		await this.store.put(`n:${key}`, { value, expires: Date.now() + ttlMs });
+	}
+
+	claimNote(key: string, value: unknown, ttlMs: number): Promise<boolean> {
+		return this.serial(async () => {
+			if ((await this.getNote(key)) !== undefined) return false;
+			await this.putNote(key, value, ttlMs);
+			return true;
+		});
 	}
 
 	/** Runs fn after every earlier serial() call has finished (an in-object mutex). */
@@ -125,19 +173,20 @@ export class Approvals implements ApprovalsApi {
 	}
 
 	/** Records a pending send. Identical (year, recipient, text) while still open returns the existing item. */
-	create(input: { year: string; to_user_id: number; to_name?: string; text: string }): Promise<CreateResult> {
+	create(input: CreateInput): Promise<CreateResult> {
 		// Serialised like claim(): two requests at once must not both pass the duplicate and open-limit checks.
 		return this.serial(() => this.createNow(input));
 	}
 
-	private async createNow(input: { year: string; to_user_id: number; to_name?: string; text: string }): Promise<CreateResult> {
+	private async createNow(input: CreateInput): Promise<CreateResult> {
 		const now = Date.now();
 		const items = await this.items();
 		const open = items.filter((i) => effectiveStatus(i, now) === 'pending');
-		const dup = open.find((i) => i.year === input.year && i.to_user_id === input.to_user_id && i.text === input.text);
+		const kind = input.kind ?? 'message';
+		const dup = open.find((i) => (i.kind ?? 'message') === kind && i.year === input.year && i.to_user_id === input.to_user_id && i.text === input.text);
 		if (dup) return { ok: true, item: dup, existing: true };
 		if ((await this.sentToday(now)) >= DAILY_SEND_CAP) {
-			return { ok: false, error: `Daily cap reached: ${DAILY_SEND_CAP} Merlin messages already sent today.` };
+			return { ok: false, error: `Daily cap reached: ${DAILY_SEND_CAP} Merlin messages or submissions already approved today.` };
 		}
 		if (open.length >= MAX_OPEN_PENDING) {
 			return { ok: false, error: `${open.length} sends are already waiting for the owner's approval. Wait for them to decide or let them expire.` };
@@ -145,6 +194,7 @@ export class Approvals implements ApprovalsApi {
 		const item: PendingSend = {
 			id: randomHex(8),
 			key: randomHex(24),
+			...(kind === 'submission' ? { kind, submission: input.submission } : {}),
 			status: 'pending',
 			year: input.year,
 			to_user_id: input.to_user_id,
@@ -203,15 +253,15 @@ export class Approvals implements ApprovalsApi {
 	 * Moodle may have delivered it) keeps the slot and says so, so nobody retries
 	 * blindly and sends it twice.
 	 */
-	finish(id: string, result: { msgid: number } | { error: string; ambiguous?: boolean }): Promise<void> {
+	finish(id: string, result: FinishResult): Promise<void> {
 		return this.serial(() => this.finishNow(id, result));
 	}
 
-	private async finishNow(id: string, result: { msgid: number } | { error: string; ambiguous?: boolean }): Promise<void> {
+	private async finishNow(id: string, result: FinishResult): Promise<void> {
 		const item = await this.store.get<PendingSend>(`p:${id}`);
 		if (!item || item.status !== 'sending') return;
 		if ('msgid' in result) {
-			await this.store.put(`p:${id}`, { ...item, status: 'sent', msgid: result.msgid });
+			await this.store.put(`p:${id}`, { ...item, status: 'sent', msgid: result.msgid, ...(result.detail ? { detail: result.detail } : {}) });
 			return;
 		}
 		await this.store.put(`p:${id}`, { ...item, status: 'failed', error: result.error, ...(result.ambiguous ? { ambiguous: true } : {}) });

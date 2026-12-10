@@ -10,12 +10,12 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { handle, type Env } from './app.js';
-import { Approvals, type ApprovalsApi, type CreateResult, type ClaimResult, type KvStorage, type PendingSend } from './approvals.js';
+import { Approvals, type ApprovalsApi, type CreateInput, type CreateResult, type ClaimResult, type FinishResult, type KvStorage, type PendingSend } from './approvals.js';
 
 export class ApprovalStore extends DurableObject implements ApprovalsApi {
 	private readonly logic = new Approvals(this.ctx.storage as unknown as KvStorage);
 
-	create(input: { year: string; to_user_id: number; to_name?: string; text: string }): Promise<CreateResult> {
+	create(input: CreateInput): Promise<CreateResult> {
 		return this.logic.create(input);
 	}
 	list(): Promise<PendingSend[]> {
@@ -24,7 +24,7 @@ export class ApprovalStore extends DurableObject implements ApprovalsApi {
 	claim(id: string, key: string, action: 'approve' | 'reject'): Promise<ClaimResult> {
 		return this.logic.claim(id, key, action);
 	}
-	finish(id: string, result: { msgid: number } | { error: string; ambiguous?: boolean }): Promise<void> {
+	finish(id: string, result: FinishResult): Promise<void> {
 		return this.logic.finish(id, result);
 	}
 	getNote(key: string): Promise<unknown> {
@@ -32,6 +32,9 @@ export class ApprovalStore extends DurableObject implements ApprovalsApi {
 	}
 	putNote(key: string, value: unknown, ttlMs: number): Promise<void> {
 		return this.logic.putNote(key, value, ttlMs);
+	}
+	claimNote(key: string, value: unknown, ttlMs: number): Promise<boolean> {
+		return this.logic.claimNote(key, value, ttlMs);
 	}
 }
 

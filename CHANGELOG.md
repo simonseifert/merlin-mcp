@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 (2026-12-10)
+
+**Assignment submissions, approved on your phone (opt-in).** With `MERLIN_ENABLE_SUBMIT=1` (and a notifier or `RELAY_BEARER`) the agent can hand in files:
+- `moodle_prepare_submission` checks the assignment (takes files, not past the cut-off, not locked, allowed types and count), reserves an empty private draft area and returns one single-use upload link per file. It accepts the assignment id or the id from the assignment's Merlin URL.
+- `PUT /api/upload/<stage>/<n>?k=` forwards each file into that draft area (one upload per slot, the assignment's size limit, at most 20 MB; none after the request). Teachers can't see it and nothing is attached yet.
+- `moodle_submit_assignment` creates a pending approval like a message send. Your phone shows the course, assignment, due date, every file with size and sha256, the files it replaces, whether it also submits for grading, and any submission statement it accepts. Only the **Submit** tap calls `mod_assign_save_submission` (plus `mod_assign_submit_for_grading` when asked), and only when the draft still holds exactly the approved files. The result says what Merlin shows afterwards.
+- Shares the message limits: 10 approved writes a day, 5 undecided at once, 30-minute links. Off by default, never over stdio.
+- The notifier, confirm page and `/api/pending` carry a `kind` (`message` or `submission`).
+
 ## 0.7.0 (2026-11-26)
 
 **Web dashboard ("Marlon", by leonkreso784-bit, PR #12).** See DASHBOARD.md.

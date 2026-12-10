@@ -86,6 +86,7 @@ export function envFromProcess(vars: NodeJS.ProcessEnv, approvals: Approvals): E
 		RELAY_BEARER: pick('RELAY_BEARER'),
 		MOODLE_CONTACT: pick('MOODLE_CONTACT'),
 		MERLIN_ENABLE_SEND: pick('MERLIN_ENABLE_SEND'),
+		MERLIN_ENABLE_SUBMIT: pick('MERLIN_ENABLE_SUBMIT'),
 		MERLIN_EXAM_WORDS: pick('MERLIN_EXAM_WORDS'),
 		MERLIN_SEMINAR_WORDS: pick('MERLIN_SEMINAR_WORDS'),
 		NOTIFY_NTFY_URL: pick('NOTIFY_NTFY_URL'),
@@ -205,7 +206,7 @@ async function main() {
 	if (!env.MOODLE_TOKEN && !env.MOODLE_TOKENS) throw new Error('Set MOODLE_TOKEN (or MOODLE_TOKENS).');
 	if (stdio) {
 		// stdout is the protocol channel: never log to it.
-		await createServer({ ...env, MERLIN_ENABLE_SEND: '0' }).connect(new StdioServerTransport());
+		await createServer({ ...env, MERLIN_ENABLE_SEND: '0', MERLIN_ENABLE_SUBMIT: '0' }).connect(new StdioServerTransport());
 		return;
 	}
 	if (!env.MCP_BEARER) throw new Error('Set MCP_BEARER (the HTTP server never runs without auth).');

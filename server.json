@@ -4,11 +4,11 @@
   "title": "Merlin (SRCE Moodle)",
   "description": "Read-only MCP server for Merlin (SRCE Moodle): deadlines, grades, files, news",
   "repository": { "url": "https://github.com/simonseifert/merlin-mcp", "source": "github" },
-  "version": "0.7.0",
+  "version": "0.8.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/simonseifert/merlin-mcp:v0.7.0",
+      "identifier": "ghcr.io/simonseifert/merlin-mcp:v0.8.0",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "--stdio" }],
       "environmentVariables": [

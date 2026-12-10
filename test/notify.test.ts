@@ -153,7 +153,7 @@ describe('webhook notifier', () => {
 		expect(out.result.isError).not.toBe(true);
 		const b = notifyCalls[0].body;
 		expect(notifyCalls[0].url).toBe(HOOK);
-		expect(Object.keys(b).sort()).toEqual(['approve_url', 'event', 'expires_at', 'id', 'reject_url', 'text', 'to', 'year']);
+		expect(Object.keys(b).sort()).toEqual(['approve_url', 'event', 'expires_at', 'id', 'kind', 'reject_url', 'text', 'to', 'year']);
 		expect(b).toMatchObject({ event: 'approval_requested', year: '2026-2027', to: 'Test Recipient', text: 'Bok, hvala!' });
 		expect(b.id).toMatch(/^[0-9a-f]{16}$/);
 		expect(new Date(b.expires_at).getTime()).toBeGreaterThan(Date.now());
