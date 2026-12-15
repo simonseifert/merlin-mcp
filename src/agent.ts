@@ -25,6 +25,7 @@ export const TOOL_TITLES: Record<string, string> = {
 	moodle_whoami: 'Who am I (token check)',
 	moodle_get_messages: 'Private messages',
 	moodle_get_grades: 'Grades',
+	moodle_get_approval_history: 'Approval history (messages and submissions)',
 	moodle_get_upcoming_deadlines: 'Upcoming deadlines',
 	moodle_get_assignments: 'Assignments',
 	moodle_get_quiz_attempts: 'Quiz attempts',

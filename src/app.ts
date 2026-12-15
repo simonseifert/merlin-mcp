@@ -63,7 +63,7 @@ import { extractFileText, READ_FILE_MAX_BYTES } from './filetext.js';
 import { notifierConfigured, notifyOutcome, notifyPending, type NotifyEnv } from './notify.js';
 import { handleDashboard } from './dashboard.js';
 import { registerPrompts, SERVER_INSTRUCTIONS, TOOL_TITLES } from './agent.js';
-import { DAILY_SEND_CAP, PENDING_TTL_MS, type ApprovalsApi, type PendingSend, type SubmissionPlan } from './approvals.js';
+import { DAILY_SEND_CAP, PENDING_TTL_MS, RELAY_WINDOW_MS, RETAIN_MS, type ApprovalsApi, type PendingSend, type SubmissionPlan } from './approvals.js';
 import {
 	MAX_SUBMISSION_FILES,
 	STAGE_TTL_MS,
@@ -1356,9 +1356,49 @@ async function handleDecision(request: Request, env: Env, action: 'approve' | 'r
 	}
 }
 
+/** moodle_get_approval_history: what happened to each message or submission request (no approval keys). */
+async function approvalHistory(env: Env, args: { kind?: 'message' | 'submission'; limit: number }): Promise<unknown> {
+	const items = ((await approvals(env).list()) as PendingSend[]).filter((i) => !args.kind || (i.kind ?? 'message') === args.kind);
+	const outcome: Record<string, string> = {
+		pending: 'waiting for the tap on the phone',
+		sending: 'approved, being carried out',
+		sent: 'approved and done',
+		failed: 'approved but Merlin refused or the call failed',
+		rejected: 'rejected on the phone, nothing done',
+		expired: 'not decided within 30 minutes, nothing done',
+	};
+	return {
+		retained_days: Math.round(RETAIN_MS / 86_400_000),
+		total: items.length,
+		items: items.slice(0, args.limit).map((i) => {
+			const sub = (i.kind ?? 'message') === 'submission';
+			return {
+				id: i.id,
+				kind: i.kind ?? 'message',
+				status: i.status,
+				meaning: sub && i.status === 'sent' ? 'approved and submitted' : outcome[i.status],
+				year: i.year,
+				...(sub
+					? {
+							assignment: i.to_name ?? `assignment ${i.to_user_id}`,
+							files: i.submission?.files.map((f) => `${f.name} (${f.size} B)`),
+							finalize: i.submission?.finalize,
+						}
+					: { to: i.to_name ?? `user ${i.to_user_id}`, text: i.text }),
+				requested_local: zagrebTime(i.created / 1000),
+				...(i.decided ? { decided_local: zagrebTime(i.decided / 1000) } : {}),
+				...(i.detail ? { detail: i.detail } : {}),
+				...(i.error ? { error: i.error } : {}),
+				...(i.ambiguous ? { ambiguous: true, check: sub ? 'Open the assignment in Merlin to see what is there.' : 'Check the conversation in Merlin before sending again.' } : {}),
+			};
+		}),
+	};
+}
+
 /** GET /api/pending: recent pending sends with their approve/reject links, for the ntfy relay only. */
 async function handlePending(env: Env, origin: string): Promise<Response> {
-	const items = (await approvals(env).list()) as PendingSend[];
+	const since = Date.now() - RELAY_WINDOW_MS;
+	const items = ((await approvals(env).list()) as PendingSend[]).filter((i) => i.created >= since);
 	return jsonResponse(
 		items.map(({ key, ...item }) => ({
 			...item,
@@ -1672,7 +1712,7 @@ export function registerTools(server: McpServer, getEnv: () => Env, ctx?: RunCtx
 		);
 		server.tool(
 			'moodle_submit_assignment',
-			`Step 2: request submitting the uploaded files. This does NOT submit: the owner gets a phone notification showing the assignment, every file with size and checksum, the files it replaces, and whether it is submitted for grading, and it happens only if they tap Submit within 30 minutes. Never tell the user it was submitted; say it is waiting for their approval on the phone, and check the assignment afterwards with moodle_get_assignments. All files of the stage must be uploaded first.`,
+			`Step 2: request submitting the uploaded files. This does NOT submit: the owner gets a phone notification showing the assignment, every file with size and checksum, the files it replaces, and whether it is submitted for grading, and it happens only if they tap Submit within 30 minutes. Never tell the user it was submitted; say it is waiting for their approval on the phone, and check the outcome afterwards with moodle_get_approval_history. All files of the stage must be uploaded first.`,
 			{
 				stage_id: z.string().regex(/^[0-9a-f]{16}$/).describe('stage_id from moodle_prepare_submission'),
 				submit_for_grading: z
@@ -1681,6 +1721,19 @@ export function registerTools(server: McpServer, getEnv: () => Env, ctx?: RunCtx
 			},
 			{ title: 'Request a Merlin submission (the owner approves on their phone)', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 			async ({ stage_id, submit_for_grading }) => toToolResult(await requestSubmission(env(), { stage_id, submit_for_grading }, ctx))
+		);
+	}
+
+	// Approval history: read-only view of the approval store, offered whenever approvals are possible.
+	if (env().RELAY_BEARER || notifierConfigured(env())) {
+		readTool(
+			'moodle_get_approval_history',
+			'What happened to each Merlin message or assignment submission requested through this server in the last 30 days: pending, sent/submitted, failed, rejected on the phone, or expired. Use it to answer "did that go through?" instead of opening the assignment or conversation in Merlin. Reads only this server\'s own records, never Merlin. Newest first.',
+			{
+				kind: z.enum(['message', 'submission']).optional().describe('Only messages or only submissions; omit for both'),
+				limit: z.number().int().min(1).max(100).default(20).describe('How many of the newest items to return'),
+			},
+			async ({ kind, limit }) => toToolResult(await approvalHistory(env(), { kind, limit }))
 		);
 	}
 

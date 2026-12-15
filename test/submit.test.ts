@@ -264,6 +264,16 @@ describe('prepare -> upload -> request -> approve', () => {
 		// A second tap does nothing.
 		expect((await worker.fetch(new Request(`${ORIGIN}/api/approve/${item.id}?k=${item.key}`, { method: 'POST' }), env(), ctx)).status).toBe(409);
 		expect(calls.filter((c) => c.fn === 'mod_assign_save_submission')).toHaveLength(1);
+
+		// The history tool reports it without any Moodle call and without the approval key.
+		const before = calls.length;
+		const h = await callTool('moodle_get_approval_history', { kind: 'submission' });
+		expect(h.isError, h.text).toBe(false);
+		expect(h.data.items[0]).toMatchObject({ kind: 'submission', status: 'sent', meaning: 'approved and submitted', assignment: 'Predaja projekta (Test Course 101)', files: ['Projekt.pdf (5 B)'] });
+		expect(h.data.items[0].decided_local).toBeTruthy();
+		expect(h.text).not.toContain(item.key);
+		expect(calls.length).toBe(before);
+		expect((await callTool('moodle_get_approval_history', { kind: 'message' })).data.items).toEqual([]);
 	});
 
 	it('draft only: saves without submitting for grading', async () => {

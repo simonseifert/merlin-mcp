@@ -21,8 +21,10 @@
 import { constantTimeEqual, zagrebDateParts } from './lib.js';
 
 export const PENDING_TTL_MS = 30 * 60_000;
-/** Finished items are kept this long so the relay can report the outcome and retries dedupe. */
-const RETAIN_MS = 24 * 60 * 60_000;
+/** Items are kept this long: the relay reports outcomes from the last day, moodle_get_approval_history shows them all. */
+export const RETAIN_MS = 30 * 24 * 60 * 60_000;
+/** What GET /api/pending (the relay) gets: the last 24 h. */
+export const RELAY_WINDOW_MS = 24 * 60 * 60_000;
 export const DAILY_SEND_CAP = 10;
 /** Open (undecided) items at once; stops a looping agent from flooding the phone. */
 export const MAX_OPEN_PENDING = 5;
@@ -207,7 +209,7 @@ export class Approvals implements ApprovalsApi {
 		return { ok: true, item, existing: false };
 	}
 
-	/** Every item from the last 24 h, newest first, with its effective status (for the relay). */
+	/** Every retained item (30 days), newest first, with its effective status. */
 	async list(): Promise<PendingSend[]> {
 		const now = Date.now();
 		return (await this.items())

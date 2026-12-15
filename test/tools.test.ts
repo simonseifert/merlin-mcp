@@ -522,6 +522,7 @@ describe('guard: the MCP surface stays read-only', () => {
 		'moodle_get_notifications',
 		'moodle_get_quiz_attempt_review',
 		'moodle_get_quiz_attempts',
+		'moodle_get_approval_history',
 		'moodle_get_quiz_details',
 		'moodle_get_recent_forum_posts',
 		'moodle_get_teachers',
@@ -534,11 +535,11 @@ describe('guard: the MCP surface stays read-only', () => {
 		'moodle_whoami',
 	];
 
-	it('tools/list returns exactly the 24 known tools (adding one forces updating this list and its tests)', async () => {
+	it('tools/list returns exactly the 25 known tools (adding one forces updating this list and its tests)', async () => {
 		const body = (await (await worker.fetch(rpc('tools/list'), ENV, ctx)).json()) as any;
 		const names: string[] = body.result.tools.map((t: { name: string }) => t.name).sort();
 		expect(names).toEqual([...KNOWN_TOOLS].sort());
-		expect(names).toHaveLength(24);
+		expect(names).toHaveLength(25);
 	});
 
 	it('every tool, called with realistic arguments, only sends read-only wsfunctions', async () => {
@@ -559,6 +560,7 @@ describe('guard: the MCP surface stays read-only', () => {
 			['moodle_get_updates_since', { course_id: 20 }],
 			['moodle_list_files', { course_id: 20 }],
 			['moodle_send_message', { to_user_id: 777, text: 'Bok!' }],
+			['moodle_get_approval_history', {}],
 			['moodle_whoami', {}],
 			['moodle_get_quiz_details', {}],
 			['moodle_get_my_groups', {}],
@@ -573,7 +575,7 @@ describe('guard: the MCP surface stays read-only', () => {
 			...ENV,
 			APPROVALS: {
 				idFromName: () => 'a',
-				get: () => ({ create: async () => ({ ok: true, existing: false, item: { id: 'abc', expires: Date.now() + 1000 } }) }),
+				get: () => ({ create: async () => ({ ok: true, existing: false, item: { id: 'abc', expires: Date.now() + 1000 } }), list: async () => [] }),
 			},
 		};
 		for (const [name, args] of sweep) {

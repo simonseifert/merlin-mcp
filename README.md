@@ -102,7 +102,7 @@ where the script prints `{"Authorization": "Bearer <MCP_BEARER>"}`.
 
 ## MCP tools
 
-There are 26 tools. Two of them exist only when submissions are turned on. All except `moodle_send_message`, `moodle_prepare_submission` and `moodle_submit_assignment` are read-only, and all take an optional `year` (see "Multiple years"). Output is compact JSON: HTML stripped, noise fields dropped, a Zagreb-local string (`*_local`) next to every timestamp. Results are capped at 200k characters by dropping whole trailing items, so the output is always valid JSON; a capped result says `truncated: true` and gives `omitted_items`.
+There are 27 tools. Two of them exist only when submissions are turned on. All except `moodle_send_message`, `moodle_prepare_submission` and `moodle_submit_assignment` are read-only, and all take an optional `year` (see "Multiple years"). Output is compact JSON: HTML stripped, noise fields dropped, a Zagreb-local string (`*_local`) next to every timestamp. Results are capped at 200k characters by dropping whole trailing items, so the output is always valid JSON; a capped result says `truncated: true` and gives `omitted_items`.
 
 | Tool | Moodle function(s) | What it's for |
 |---|---|---|
@@ -132,6 +132,7 @@ There are 26 tools. Two of them exist only when submissions are turned on. All e
 | `moodle_send_message` | core_message_send_instant_messages, only after phone approval | **write, gated, optional**: creates a pending DM and returns `pending_approval`; nothing is sent until you tap Send. Offered only when `RELAY_BEARER` is set |
 | `moodle_prepare_submission` | mod_assign_get_assignments, mod_assign_get_submission_status, core_files_get_unused_draft_itemid | **opt-in** (`MERLIN_ENABLE_SUBMIT=1`): checks an assignment and returns one single-use upload link per file; uploads go to your private draft area only |
 | `moodle_submit_assignment` | mod_assign_save_submission, mod_assign_submit_for_grading, only after phone approval | **write, gated, opt-in**: creates a pending submission and returns `pending_approval`; nothing is attached until you tap Submit |
+| `moodle_get_approval_history` | none (this server's own records) | What happened to each message or submission request in the last 30 days: pending, sent/submitted, failed, rejected or expired. Offered whenever approvals are possible |
 
 ## Sending a message (phone approval)
 

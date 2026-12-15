@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 (2026-12-15)
+
+- New read-only tool `moodle_get_approval_history`: what happened to each message or submission request (pending, sent or submitted, failed, rejected, expired), with times and Merlin's outcome line. It reads only the server's own records, so checking a submission no longer needs a Merlin call that teachers can see. Offered whenever a relay or notifier is configured.
+- Finished approval requests are now kept 30 days instead of 24 hours. `GET /api/pending` (the relay) still returns only the last 24 hours.
+- Dev dependency `cross-spawn` updated (security advisory; Windows-only, never shipped in the server).
+
 ## 0.8.0 (2026-12-10)
 
 **Assignment submissions, approved on your phone (opt-in).** With `MERLIN_ENABLE_SUBMIT=1` (and a notifier or `RELAY_BEARER`) the agent can hand in files:
