@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "hono": "^5.0.2",
     "unpdf": "^3.1.0",
     "zod": "^4.6.7"
